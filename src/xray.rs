@@ -1,6 +1,7 @@
 use crate::models::{app_dir, Protocol, RoutingMode, ServerConfig};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
@@ -39,6 +40,10 @@ impl XrayManager {
 
     pub fn config_path() -> PathBuf {
         app_dir().join("config.json")
+    }
+
+    pub fn log_path() -> PathBuf {
+        app_dir().join("xray.log")
     }
 
     pub fn xray_exists() -> bool {
@@ -82,20 +87,41 @@ impl XrayManager {
             ));
         }
 
-        let config_json = build_xray_config(server, routing_mode, socks_port, http_port);
         let config_path = Self::config_path();
-        let pretty = serde_json::to_string_pretty(&config_json)
-            .map_err(|e| format!("خطا در ساخت config.json: {e}"))?;
-        std::fs::write(&config_path, pretty)
-            .map_err(|e| format!("خطا در ذخیره config.json: {e}"))?;
+        let config_json = build_xray_config(server, routing_mode, socks_port, http_port, true);
+        write_config_file(&config_path, &config_json)?;
+
+        // Pre-validate config with `xray.exe run -test`; if geo files fail to load,
+        // automatically retry without geoip/geosite tags so connection still succeeds.
+        if let Err(test_err) = test_xray_config(&xray_path, &config_path) {
+            if test_err.contains("geosite") || test_err.contains("geoip") {
+                let fallback_json =
+                    build_xray_config(server, routing_mode, socks_port, http_port, false);
+                write_config_file(&config_path, &fallback_json)?;
+                test_xray_config(&xray_path, &config_path)?;
+            } else {
+                return Err(format!("خطا در پیکربندی Xray: {test_err}"));
+            }
+        }
+
+        let log_path = Self::log_path();
+        let stderr_stdio = File::create(&log_path)
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null());
+        let stdout_stdio = File::open(&log_path)
+            .ok()
+            .map(Stdio::from)
+            .unwrap_or_else(Stdio::null);
 
         let mut cmd = Command::new(&xray_path);
-        cmd.arg("-config")
+        cmd.arg("run")
+            .arg("-config")
             .arg(&config_path)
             .current_dir(app_dir())
+            .env("XRAY_LOCATION_ASSET", app_dir())
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdout(stdout_stdio)
+            .stderr(stderr_stdio);
 
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -104,12 +130,15 @@ impl XrayManager {
             .spawn()
             .map_err(|e| format!("خطا در اجرای xray.exe: {e}"))?;
 
-        // Give xray a moment to bind ports or fail early on invalid config
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        std::thread::sleep(std::time::Duration::from_millis(160));
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!(
-                "هسته xray.exe بلافاصله بسته شد (کد خروج: {status}). تنظیمات سرور را بررسی کنید."
-            ));
+            let reason = read_last_log_line(&log_path);
+            let detail = if reason.is_empty() {
+                format!("کد خروج: {}", status.code().unwrap_or(-1))
+            } else {
+                reason
+            };
+            return Err(format!("هسته xray.exe بسته شد ({detail})"));
         }
 
         #[cfg(windows)]
@@ -189,14 +218,88 @@ impl Drop for XrayManager {
     }
 }
 
+fn write_config_file(path: &Path, config: &Value) -> Result<(), String> {
+    let pretty = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("خطا در ساخت config.json: {e}"))?;
+    std::fs::write(path, pretty).map_err(|e| format!("خطا در ذخیره config.json: {e}"))
+}
+
+fn test_xray_config(xray_path: &Path, config_path: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(xray_path);
+    cmd.arg("run")
+        .arg("-test")
+        .arg("-config")
+        .arg(config_path)
+        .current_dir(app_dir())
+        .env("XRAY_LOCATION_ASSET", app_dir())
+        .stdin(Stdio::null());
+
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("خطا در تست xray.exe: {e}"))?;
+
+    if out.status.success() {
+        return Ok(());
+    }
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let combined = format!("{stderr}\n{stdout}");
+    let last_err = combined
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.trim().to_string())
+        .unwrap_or_else(|| format!("کد خطا: {}", out.status.code().unwrap_or(-1)));
+    Err(last_err)
+}
+
+fn read_last_log_line(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|txt| {
+            txt.lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.trim().to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// Checks whether a compiled Xray `.dat` protobuf file contains a given uppercase category tag
+/// (field 1 string wire format: `0x0A <len> <ASCII>`).
+fn dat_contains_tag(path: &Path, tag_upper: &str) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let tag_bytes = tag_upper.as_bytes();
+    if tag_bytes.is_empty() || tag_bytes.len() > 64 {
+        return false;
+    }
+    let mut needle = Vec::with_capacity(2 + tag_bytes.len());
+    needle.push(0x0A);
+    needle.push(tag_bytes.len() as u8);
+    needle.extend_from_slice(tag_bytes);
+
+    bytes.windows(needle.len()).any(|w| w == needle.as_slice())
+}
+
 pub fn build_xray_config(
     server: &ServerConfig,
     routing_mode: RoutingMode,
     socks_port: u16,
     http_port: u16,
+    use_geo_assets: bool,
 ) -> Value {
     let outbound = build_proxy_outbound(server);
-    let (has_geoip, has_geosite) = XrayManager::geo_assets_exist();
+    let dir = app_dir();
+    let geoip_path = dir.join("geoip.dat");
+    let geosite_path = dir.join("geosite.dat");
+    let has_geoip = use_geo_assets && geoip_path.is_file();
+    let has_geosite = use_geo_assets && geosite_path.is_file();
 
     let mut rules: Vec<Value> = vec![json!({
         "type": "field",
@@ -212,7 +315,7 @@ pub fn build_xray_config(
         "outboundTag": "direct"
     })];
 
-    if has_geoip {
+    if has_geoip && dat_contains_tag(&geoip_path, "PRIVATE") {
         rules.push(json!({
             "type": "field",
             "ip": ["geoip:private"],
@@ -221,7 +324,6 @@ pub fn build_xray_config(
     }
 
     if routing_mode == RoutingMode::BypassIran {
-        // Always bypass .ir domains even if geosite.dat is absent
         rules.push(json!({
             "type": "field",
             "domain": ["regexp:.*\\.ir$"],
@@ -229,13 +331,27 @@ pub fn build_xray_config(
         }));
 
         if has_geosite {
-            rules.push(json!({
-                "type": "field",
-                "domain": ["geosite:ir", "geosite:private"],
-                "outboundTag": "direct"
-            }));
+            let mut site_tags: Vec<&'static str> = Vec::new();
+            // Official XTLS/Xray-core geosite.dat uses `category-ir`; Iran-specific dats use `ir`.
+            if dat_contains_tag(&geosite_path, "IR") {
+                site_tags.push("geosite:ir");
+            }
+            if dat_contains_tag(&geosite_path, "CATEGORY-IR") {
+                site_tags.push("geosite:category-ir");
+            }
+            if dat_contains_tag(&geosite_path, "PRIVATE") {
+                site_tags.push("geosite:private");
+            }
+            if !site_tags.is_empty() {
+                rules.push(json!({
+                    "type": "field",
+                    "domain": site_tags,
+                    "outboundTag": "direct"
+                }));
+            }
         }
-        if has_geoip {
+
+        if has_geoip && dat_contains_tag(&geoip_path, "IR") {
             rules.push(json!({
                 "type": "field",
                 "ip": ["geoip:ir"],
@@ -301,9 +417,13 @@ fn build_proxy_outbound(s: &ServerConfig) -> Value {
                 "id": s.uuid_or_password,
                 "encryption": s.encryption.clone().unwrap_or_else(|| "none".to_string()),
             });
-            if let Some(flow) = &s.flow {
-                if !flow.is_empty() {
-                    user["flow"] = json!(flow);
+            // Xray rejects `flow` on non-TCP transports (e.g. xhttp, ws, grpc).
+            let allow_flow = matches!(s.network.as_str(), "tcp" | "raw");
+            if allow_flow {
+                if let Some(flow) = &s.flow {
+                    if !flow.is_empty() {
+                        user["flow"] = json!(flow);
+                    }
                 }
             }
             json!({
@@ -400,11 +520,17 @@ fn build_stream_settings(s: &ServerConfig) -> Value {
         }
         "xhttp" | "splithttp" => {
             let mut xh = json!({
-                "path": s.path.clone().unwrap_or_else(|| "/".to_string())
+                "path": s.path.clone().unwrap_or_else(|| "/".to_string()),
+                "mode": s.xhttp_mode.clone().unwrap_or_else(|| "auto".to_string()),
             });
             if let Some(host) = &s.host {
                 if !host.is_empty() {
                     xh["host"] = json!(host);
+                }
+            }
+            if let Some(extra_raw) = &s.xhttp_extra {
+                if let Ok(extra_val) = serde_json::from_str::<Value>(extra_raw) {
+                    xh["extra"] = extra_val;
                 }
             }
             stream["xhttpSettings"] = xh;
@@ -475,4 +601,22 @@ fn build_stream_settings(s: &ServerConfig) -> Value {
     }
 
     stream
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_xray_config;
+    use crate::models::RoutingMode;
+    use crate::parser::parse_single_link;
+
+    #[test]
+    fn vless_xhttp_omits_flow_and_sets_xhttp_settings() {
+        let link = "vless://11111111-1111-1111-1111-111111111111@example.com:443?type=xhttp&security=tls&sni=example.com&host=cdn.example.com&path=%2Fws&mode=packet-up&flow=xtls-rprx-vision#Test";
+        let srv = parse_single_link(link, None, "دستی").expect("valid link");
+        let cfg = build_xray_config(&srv, RoutingMode::BypassIran, 10808, 10809, false);
+        let outbound = &cfg["outbounds"][0];
+        assert!(outbound["settings"]["vnext"][0]["users"][0].get("flow").is_none());
+        assert_eq!(outbound["streamSettings"]["xhttpSettings"]["mode"], "packet-up");
+        assert_eq!(outbound["streamSettings"]["xhttpSettings"]["path"], "/ws");
+    }
 }

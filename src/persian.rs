@@ -1,7 +1,8 @@
 use unicode_bidi::BidiInfo;
 
 /// Shapes Persian/Arabic characters to Unicode Presentation Forms and reorders
-/// mixed RTL/LTR runs visually so `egui` renders connected, natural Persian text.
+/// mixed RTL/LTR runs visually using byte-indexed BiDi levels so `egui` renders
+/// connected Persian text with intact LTR words, URLs, IP addresses, and numbers.
 pub fn fa(input: &str) -> String {
     if !contains_arabic_or_rtl(input) {
         return input.to_string();
@@ -29,7 +30,9 @@ fn shape_and_reorder_line(line: &str) -> String {
     }
 
     let shaped = shape_arabic_persian(line);
-    let bidi = BidiInfo::new(&shaped, None);
+    // Force RTL base paragraph level when the line contains Persian/Arabic letters
+    // so mixed lines starting with numbers/English (e.g. "23 خطا") still align RTL cleanly.
+    let bidi = BidiInfo::new(&shaped, Some(unicode_bidi::Level::rtl()));
     let Some(para) = bidi.paragraphs.first() else {
         return shaped;
     };
@@ -37,8 +40,9 @@ fn shape_and_reorder_line(line: &str) -> String {
     let (levels, runs) = bidi.visual_runs(para, para.range.clone());
     let mut out = String::with_capacity(shaped.len());
 
-    for (idx, run) in runs.into_iter().enumerate() {
-        let level = levels.get(idx).copied().unwrap_or(para.level);
+    for run in runs {
+        // `levels` returned by `visual_runs` is indexed by byte offset in `shaped`, NOT run index!
+        let level = levels.get(run.start).copied().unwrap_or(para.level);
         let slice = &shaped[run];
         if level.is_rtl() {
             for ch in slice.chars().rev() {
@@ -121,7 +125,7 @@ fn letter_forms(ch: char) -> Option<Forms> {
         '\u{06A9}' => Forms { isolated: '\u{FB8E}', final_form: '\u{FB8F}', initial: Some('\u{FB90}'), medial: Some('\u{FB91}') }, // ک
         '\u{06AF}' => Forms { isolated: '\u{FB92}', final_form: '\u{FB93}', initial: Some('\u{FB94}'), medial: Some('\u{FB95}') }, // گ
         '\u{06CC}' => Forms { isolated: '\u{FBFC}', final_form: '\u{FBFD}', initial: Some('\u{FBFE}'), medial: Some('\u{FBFF}') }, // ی
-        '\u{06C0}' => Forms { isolated: '\u{FBA4}', final_form: '\u{FBA5}', initial: None, medial: None }, // ۀ
+        '\u{06C0}' => Forms { isolated: '\u{06C0}', final_form: '\u{FBA5}', initial: None, medial: None }, // ۀ (Samim.ttf lacks U+FBA4)
         _ => return None,
     };
     Some(f)
@@ -133,7 +137,7 @@ fn is_transparent(ch: char) -> bool {
 
 fn connects_to_next(ch: char) -> bool {
     if ch == '\u{0640}' {
-        return true; // Tatweel
+        return true;
     }
     letter_forms(ch).is_some_and(|f| f.initial.is_some())
 }
@@ -163,7 +167,6 @@ fn shape_arabic_persian(input: &str) -> String {
     while i < chars.len() {
         let ch = chars[i];
 
-        // ZWNJ (نیم‌فاصله) stops joining without emitting an invisible box
         if ch == '\u{200C}' {
             i += 1;
             continue;
@@ -181,7 +184,6 @@ fn shape_arabic_persian(input: &str) -> String {
             continue;
         };
 
-        // Check if previous non-transparent character connects forward
         let mut prev_idx = i;
         let mut prev_connects = false;
         while prev_idx > 0 {
@@ -198,7 +200,6 @@ fn shape_arabic_persian(input: &str) -> String {
             break;
         }
 
-        // Handle Lam + Alef ligatures
         if ch == '\u{0644}' {
             let mut next_idx = i + 1;
             while next_idx < chars.len() && is_transparent(chars[next_idx]) {
@@ -213,7 +214,6 @@ fn shape_arabic_persian(input: &str) -> String {
             }
         }
 
-        // Check if next non-transparent character connects backward
         let mut next_idx = i + 1;
         let mut next_connects = false;
         while next_idx < chars.len() {
@@ -242,4 +242,29 @@ fn shape_arabic_persian(input: &str) -> String {
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fa;
+
+    #[test]
+    fn preserves_ltr_words_ips_and_numbers_inside_persian() {
+        let s1 = fa("هسته xray.exe بلافاصله بسته شد (کد خروج: 23)");
+        assert!(s1.contains("xray.exe"), "got: {s1}");
+        assert!(s1.contains("23"), "got: {s1}");
+        assert!(!s1.contains("exe.xray"), "got: {s1}");
+        assert!(!s1.contains("32"), "got: {s1}");
+
+        let s2 = fa("پراکسی سیستم ویندوز (127.0.0.1:10809)");
+        assert!(s2.contains("(127.0.0.1:10809)"), "got: {s2}");
+
+        let s3 = fa("دور زدن سایت‌های ایرانی (Bypass Iran)");
+        assert!(s3.contains("(Bypass Iran)"), "got: {s3}");
+    }
+
+    #[test]
+    fn keeps_pure_ascii_unchanged() {
+        assert_eq!(fa("VLESS · cnam2.avngshop.ir:443"), "VLESS · cnam2.avngshop.ir:443");
+    }
 }

@@ -120,6 +120,10 @@ pub struct ServerConfig {
     pub sid: Option<String>,
     #[serde(default)]
     pub spx: Option<String>,
+    #[serde(default)]
+    pub xhttp_mode: Option<String>,
+    #[serde(default)]
+    pub xhttp_extra: Option<String>,
     #[serde(skip)]
     pub ping: PingState,
 }

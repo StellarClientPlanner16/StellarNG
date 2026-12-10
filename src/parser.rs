@@ -244,6 +244,8 @@ fn parse_vless_or_trojan(
         pbk: non_empty(params.get("pbk")),
         sid: non_empty(params.get("sid")),
         spx: non_empty(params.get("spx")),
+        xhttp_mode: non_empty(params.get("mode")),
+        xhttp_extra: non_empty(params.get("extra")),
         ping: Default::default(),
     })
 }
@@ -308,6 +310,8 @@ fn parse_vmess(link: &str, sub_id: Option<&str>, sub_name: &str) -> Option<Serve
                 pbk: None,
                 sid: None,
                 spx: None,
+                xhttp_mode: None,
+                xhttp_extra: None,
                 ping: Default::default(),
             });
         }
@@ -372,6 +376,8 @@ fn parse_ss(link: &str, sub_id: Option<&str>, sub_name: &str) -> Option<ServerCo
         pbk: None,
         sid: None,
         spx: None,
+        xhttp_mode: None,
+        xhttp_extra: None,
         ping: Default::default(),
     })
 }

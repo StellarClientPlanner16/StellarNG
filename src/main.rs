@@ -518,8 +518,8 @@ fn main() -> eframe::Result<()> {
     let (rgba, width, height) = tray::build_window_icon_rgba();
     let viewport = egui::ViewportBuilder::default()
         .with_title("StellarNG")
-        .with_inner_size([560.0, 720.0])
-        .with_min_inner_size([480.0, 560.0])
+        .with_inner_size([650.0, 760.0])
+        .with_min_inner_size([560.0, 620.0])
         .with_decorations(false)
         .with_icon(Arc::new(egui::IconData {
             rgba,
