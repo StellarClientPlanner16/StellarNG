@@ -1,0 +1,61 @@
+[package]
+name = "StellarNG"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-lightweight dark-themed Windows GUI proxy client wrapping xray.exe with full Persian UI"
+
+[[bin]]
+name = "StellarNG"
+path = "src/main.rs"
+
+[dependencies]
+# Lightweight egui/eframe stack using glow (OpenGL) instead of wgpu for minimal RAM & binary size
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+
+# Async runtime for concurrent pings, subscription fetches, and timers
+tokio = { version = "1.43", default-features = false, features = [
+    "rt-multi-thread",
+    "net",
+    "time",
+    "sync",
+    "process",
+    "macros",
+    "io-util",
+] }
+
+# Config serialization, VMess JSON parsing, and xray config.json generation
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+url = "2.5"
+
+# Subscription fetcher using pure-Rust rustls + ring + Mozilla WebPKI roots (no OpenSSL, no CMake/NASM)
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+
+# Clipboard integration
+arboard = "3.4"
+
+# System tray icon & context menu
+tray-icon = "0.21"
+raw-window-handle = "0.6"
+
+# Bidirectional text reordering for Persian/English mixed UI strings
+unicode-bidi = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_Networking_WinInet",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

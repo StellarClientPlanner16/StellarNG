@@ -1,0 +1,8 @@
+/target
+Cargo.lock
+stellar_data.json
+config.json
+xray.exe
+geoip.dat
+geosite.dat
+*.log
