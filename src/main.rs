@@ -9,7 +9,7 @@ mod tray;
 mod ui;
 mod xray;
 
-use crate::models::{AppData, PingState, RoutingMode, ServerConfig, Subscription};
+use crate::models::{AppData, PingState, ServerConfig, Subscription};
 use crate::pinger::{measure_proxy_real_delay, sort_servers_by_latency, spawn_test_all, PingUpdate};
 use crate::tray::{hide_to_tray, init_tray, show_from_tray, TrayCommand, TrayHandle};
 use crate::ui::{GroupFilter, UiAction, UiState};

@@ -20,7 +20,7 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 #[cfg(windows)]
 fn set_reg_dword(
-    hkey: windows_sys::Win32::Foundation::HKEY,
+    hkey: windows_sys::Win32::System::Registry::HKEY,
     name: &str,
     value: u32,
 ) -> Result<(), String> {
@@ -48,7 +48,7 @@ fn set_reg_dword(
 
 #[cfg(windows)]
 fn set_reg_sz(
-    hkey: windows_sys::Win32::Foundation::HKEY,
+    hkey: windows_sys::Win32::System::Registry::HKEY,
     name: &str,
     value: &str,
 ) -> Result<(), String> {
@@ -100,9 +100,9 @@ fn notify_wininet() {
 pub fn enable_system_proxy(http_port: u16) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HKEY};
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::System::Registry::{
-            RegCloseKey, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_SET_VALUE,
+            RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
         };
 
         let subkey = to_wide(INTERNET_SETTINGS_KEY);
@@ -141,9 +141,9 @@ pub fn enable_system_proxy(http_port: u16) -> Result<(), String> {
 pub fn disable_system_proxy() -> Result<(), String> {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HKEY};
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::System::Registry::{
-            RegCloseKey, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_SET_VALUE,
+            RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
         };
 
         let subkey = to_wide(INTERNET_SETTINGS_KEY);
