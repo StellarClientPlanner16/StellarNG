@@ -550,30 +550,9 @@ fn render_connection_card(
 
             // Routing mode: 2 equal-width columns (cannot overlap)
             ui.columns(2, |cols| {
-                let modes = [
-                    (RoutingMode::Global, &mut cols[0]),
-                    (RoutingMode::BypassIran, &mut cols[1]),
-                ];
-                for (mode, col_ui) in modes {
-                    let selected = data.routing_mode == mode;
-                    let fill = if selected {
-                        Color32::from_rgba_unmultiplied(0, 229, 255, 28)
-                    } else {
-                        BG_OBSIDIAN
-                    };
-                    let stroke = if selected { ACCENT_CYAN } else { BORDER_SUBTLE };
-                    let fg = if selected { ACCENT_CYAN } else { TEXT_MUTED };
-
-                    let btn = egui::Button::new(RichText::new(fa(mode.label_fa())).size(12.0).color(fg))
-                        .fill(fill)
-                        .stroke(Stroke::new(1.0_f32, stroke))
-                        .corner_radius(CornerRadius::same(8))
-                        .min_size(Vec2::new(col_ui.available_width(), 32.0));
-
-                    if col_ui.add(btn).clicked() && !selected {
-                        actions.push(UiAction::SetRoutingMode(mode));
-                    }
-                }
+                let (left, right) = cols.split_at_mut(1);
+                render_routing_button(&mut left[0], RoutingMode::Global, data.routing_mode, actions);
+                render_routing_button(&mut right[0], RoutingMode::BypassIran, data.routing_mode, actions);
             });
 
             ui.add_space(8.0);
@@ -638,7 +617,7 @@ fn render_toolbar(
     state: &mut UiState,
     actions: &mut Vec<UiAction>,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let clip_btn = egui::Button::new(
             RichText::new(fa("خواندن از کلیپ‌بورد"))
                 .size(12.5)
@@ -694,15 +673,33 @@ fn render_toolbar(
                 actions.push(UiAction::RefreshAllSubscriptions);
             }
         }
-
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new(fa(&format!("سرورها: {}", data.servers.len())))
-                    .size(12.0)
-                    .color(TEXT_MUTED),
-            );
-        });
     });
+}
+
+fn render_routing_button(
+    col_ui: &mut egui::Ui,
+    mode: RoutingMode,
+    active_mode: RoutingMode,
+    actions: &mut Vec<UiAction>,
+) {
+    let selected = active_mode == mode;
+    let fill = if selected {
+        Color32::from_rgba_unmultiplied(0, 229, 255, 28)
+    } else {
+        BG_OBSIDIAN
+    };
+    let stroke = if selected { ACCENT_CYAN } else { BORDER_SUBTLE };
+    let fg = if selected { ACCENT_CYAN } else { TEXT_MUTED };
+
+    let btn = egui::Button::new(RichText::new(fa(mode.label_fa())).size(12.0).color(fg))
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, stroke))
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(col_ui.available_width(), 32.0));
+
+    if col_ui.add(btn).clicked() && !selected {
+        actions.push(UiAction::SetRoutingMode(mode));
+    }
 }
 
 fn render_group_tabs(

@@ -105,13 +105,13 @@ impl XrayManager {
         }
 
         let log_path = Self::log_path();
-        let stderr_stdio = File::create(&log_path)
-            .map(Stdio::from)
-            .unwrap_or_else(|_| Stdio::null());
-        let stdout_stdio = File::open(&log_path)
-            .ok()
+        let log_file = File::create(&log_path).ok();
+        let stdout_stdio = log_file
+            .as_ref()
+            .and_then(|f| f.try_clone().ok())
             .map(Stdio::from)
             .unwrap_or_else(Stdio::null);
+        let stderr_stdio = log_file.map(Stdio::from).unwrap_or_else(Stdio::null);
 
         let mut cmd = Command::new(&xray_path);
         cmd.arg("run")
