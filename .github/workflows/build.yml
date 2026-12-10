@@ -37,35 +37,41 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Download Vazirmatn-Regular.ttf for embedding
+      - name: Download Samim Persian fonts for embedding
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "assets" | Out-Null
-          $fontPath = "assets/Vazirmatn-Regular.ttf"
-          if (-not (Test-Path $fontPath) -or ((Get-Item $fontPath).Length -lt 50000)) {
-            $urls = @(
-              "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-Regular.ttf",
-              "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/ttf/Vazirmatn-Regular.ttf"
-            )
-            $downloaded = $false
-            foreach ($url in $urls) {
-              try {
-                Write-Host "Downloading Vazirmatn-Regular.ttf from $url"
-                Invoke-WebRequest -Uri $url -OutFile $fontPath -UseBasicParsing -TimeoutSec 30
-                if ((Test-Path $fontPath) -and ((Get-Item $fontPath).Length -gt 50000)) {
-                  $downloaded = $true
-                  break
+          $fonts = @(
+            @{ File = "Samim.ttf"; Urls = @("https://raw.githubusercontent.com/rastikerdar/samim-font/master/dist/Samim.ttf", "https://cdn.jsdelivr.net/gh/rastikerdar/samim-font@master/dist/Samim.ttf") },
+            @{ File = "Samim-Bold.ttf"; Urls = @("https://raw.githubusercontent.com/rastikerdar/samim-font/master/dist/Samim-Bold.ttf", "https://cdn.jsdelivr.net/gh/rastikerdar/samim-font@master/dist/Samim-Bold.ttf") }
+          )
+          foreach ($f in $fonts) {
+            $fontPath = "assets/$($f.File)"
+            if (-not (Test-Path $fontPath) -or ((Get-Item $fontPath).Length -lt 30000)) {
+              $downloaded = $false
+              foreach ($url in $f.Urls) {
+                try {
+                  Write-Host "Downloading $($f.File) from $url"
+                  Invoke-WebRequest -Uri $url -OutFile $fontPath -UseBasicParsing -TimeoutSec 30
+                  if ((Test-Path $fontPath) -and ((Get-Item $fontPath).Length -gt 30000)) {
+                    $downloaded = $true
+                    break
+                  }
+                } catch {
+                  Write-Warning "Failed from $url : $_"
                 }
-              } catch {
-                Write-Warning "Failed from $url : $_"
+              }
+              if (-not $downloaded) {
+                throw "Failed to download $($f.File) from all mirrors."
               }
             }
-            if (-not $downloaded) {
-              throw "Failed to download Vazirmatn-Regular.ttf from all mirrors."
-            }
+            $size = (Get-Item $fontPath).Length
+            Write-Host "$($f.File) ready ($size bytes)"
           }
-          $size = (Get-Item $fontPath).Length
-          Write-Host "Vazirmatn-Regular.ttf ready ($size bytes)"
+
+      - name: Run unit tests
+        shell: pwsh
+        run: cargo test --target x86_64-pc-windows-msvc
 
       - name: Build StellarNG release binary
         shell: pwsh
@@ -94,7 +100,7 @@ jobs:
           name: "${{ startsWith(github.ref, 'refs/tags/') && format('StellarNG {0}', github.ref_name) || format('StellarNG Latest (Build #{0})', github.run_number) }}"
           body: |
             ## StellarNG Windows x64
-            Standalone executable with embedded Vazirmatn Persian font.
+            Standalone executable with embedded Samim Persian font.
 
             ### Setup
             1. Download `StellarNG.exe` (or `StellarNG-Windows-x64.zip`).
