@@ -1,0 +1,1 @@
+# Placeholder so assets/ exists in git; CI downloads Vazirmatn-Regular.ttf here before cargo build.
